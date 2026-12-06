@@ -1,0 +1,15 @@
+[Unit]
+Description=Sentinel Knowledge Base Rebuilder
+After=network.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/Sentinel
+ExecStartPre=/bin/bash -c 'test -d /opt/Sentinel/admindocs/.git && git -C /opt/Sentinel/admindocs pull || true'
+ExecStart=/usr/bin/python3 /opt/Sentinel/build_kb.py
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

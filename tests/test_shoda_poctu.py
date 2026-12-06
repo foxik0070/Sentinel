@@ -1,0 +1,64 @@
+"""Lista, prehled a okno incidentu tridi nalezy stejne (kanaly.seznam).
+
+Driv: prehled pocital RT tikety (123 "kritickych", okno je nezobrazi), lista
+pocitala Udrzbu z agentu mezi hlaseni agentu (13, okno ukazalo 4)."""
+import base64
+import os
+import re
+import unittest
+from unittest import mock
+
+from sentinel import config, kanaly, overview, state
+from tests.test_routes import _create_test_app
+
+
+class TestSeznam(unittest.TestCase):
+    def test_trideni(self):
+        S = kanaly.seznam
+        self.assertEqual(S({"key": "RT|Infra|1", "channel_type": "INFRA"}), "rt")
+        self.assertEqual(S({"key": "AGENT|h|agent_security_vulnerability_scan", "channel_type": "MAINTENANCE"}), "agent")
+        self.assertEqual(S({"key": "HW_TREND|h|disk_used_pct:/", "channel_type": "PREDICTION"}), "agent")
+        self.assertEqual(S({"key": "AGENT|h|x", "channel_type": "SECURITY"}), "security")
+        self.assertEqual(S({"key": "ICINGA|h|x", "channel_type": "INFRA"}), "infra")
+
+
+class TestShodaPoctu(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.orig = state.DB_FILE
+        cls.app, cls.tmp = _create_test_app()
+        cls.c = cls.app.test_client()
+        cls.hdr = {"Authorization": "Basic " + base64.b64encode(f"{config.WEB_USER}:{config.WEB_PASS}".encode()).decode()}
+        with mock.patch("sentinel.notifier.notify"):
+            for key, ch in (("RT|Infra|1", "infra"), ("RT|Infra|2", "infra"),
+                            ("AGENT|h1|agent_security_vulnerability_scan", "maintenance"),
+                            ("AGENT|h1|agent_storage_capacity_monitor", "agent"),
+                            ("HW_TREND|h1|disk_used_pct:/", "prediction"),
+                            ("ICINGA|h2|disk", "infra")):
+                state.save_problem(key, {"channel_type": ch.upper(), "host": key.split("|")[1],
+                                         "last_line": "x " + key, "plugin_name": "p"})
+                if key.startswith("RT|"):
+                    state.set_issue_severity(key, "critical")
+
+    @classmethod
+    def tearDownClass(cls):
+        state.DB_FILE = cls.orig; os.unlink(cls.tmp)
+
+    def test_lista_prehled_okno(self):
+        st = self.c.get("/api/status_check", headers=self.hdr).get_json()
+        prehled = overview.data("superadmin")
+        okno_agent = self.c.get("/api/modal_issues/agent", headers=self.hdr).get_json()["html"]
+        okno_infra = self.c.get("/api/modal_issues/infra", headers=self.hdr).get_json()["html"]
+        karty = lambda h: len(re.findall(r'data-issue-card="1"', h))
+        self.assertEqual(st["agent_issues"], 3)
+        self.assertEqual(karty(okno_agent), st["agent_issues"])
+        self.assertEqual(karty(okno_infra), st["issues"])
+        self.assertEqual(st["rt_issues"], 2)
+        self.assertEqual(prehled["issues"]["podle_sev"]["critical"], 0, "RT neni mezi incidenty prehledu")
+        self.assertEqual(prehled["issues"]["celkem"], 4)
+        self.assertEqual(prehled["rt"], {"celkem": 2, "kriticke": 2}, "RT ma v prehledu vlastni dlazdici")
+        self.assertEqual(prehled["rt"]["celkem"], st["rt_issues"])
+
+
+if __name__ == "__main__":
+    unittest.main()

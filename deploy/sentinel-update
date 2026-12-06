@@ -1,0 +1,57 @@
+#!/bin/sh
+# sentinel-update — aktualizace VSECH balicku bez restartu stroje.
+#
+# Spousti ho Sentinel (autonomni reakce na bezpecnostni hlaseni o
+# aktualizacich) pres SSH jako uzivatel `sentinel`:
+#     sudo -n /usr/local/sbin/sentinel-update
+#
+# Instalace na hostu (root:root, 0755) a sudoers jen na tento skript:
+#     sentinel ALL=(root) NOPASSWD: /usr/local/sbin/sentinel-update
+# Sentinel tak na hostu nema plny root, jen pravo spustit tuhle jednu vec.
+#
+# Posledni radek vystupu je strojove citelny souhrn, ktery Sentinel parsuje:
+#     SENTINEL_UPDATE status=ok upgraded=<n> reboot=<yes|no> pm=<apt|dnf>
+# Navratove kody: 0 ok, 10 refresh selhal, 11 upgrade selhal, 3 neznamy spravce,
+# 4 jiny beh (zamek) — zkusit pozdeji.
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C
+
+reboot_needed() {
+    if [ -f /var/run/reboot-required ]; then echo yes; return; fi
+    if command -v needs-restarting >/dev/null 2>&1; then
+        needs-restarting -r >/dev/null 2>&1 || { echo yes; return; }
+    fi
+    echo no
+}
+
+if command -v apt-get >/dev/null 2>&1; then
+    if command -v fuser >/dev/null 2>&1 && fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1; then
+        echo "SENTINEL_UPDATE status=locked upgraded=0 reboot=$(reboot_needed) pm=apt"; exit 4
+    fi
+    apt-get update -qq || { echo "SENTINEL_UPDATE status=refresh_failed upgraded=0 reboot=$(reboot_needed) pm=apt"; exit 10; }
+    out=$(apt-get -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade 2>&1)
+    rc=$?
+    printf '%s\n' "$out" | tail -n 20
+    n=$(printf '%s\n' "$out" | sed -n 's/^\([0-9][0-9]*\) upgraded.*/\1/p' | tail -n 1)
+    if [ $rc -ne 0 ]; then
+        echo "SENTINEL_UPDATE status=failed upgraded=${n:-0} reboot=$(reboot_needed) pm=apt"; exit 11
+    fi
+    echo "SENTINEL_UPDATE status=ok upgraded=${n:-0} reboot=$(reboot_needed) pm=apt"
+    exit 0
+fi
+
+if command -v dnf >/dev/null 2>&1; then
+    out=$(dnf -y -q upgrade 2>&1)
+    rc=$?
+    printf '%s\n' "$out" | tail -n 20
+    n=$(printf '%s\n' "$out" | grep -cE '^ *(Upgrading|Upgraded|Installing) ')
+    if [ $rc -ne 0 ]; then
+        echo "SENTINEL_UPDATE status=failed upgraded=${n:-0} reboot=$(reboot_needed) pm=dnf"; exit 11
+    fi
+    echo "SENTINEL_UPDATE status=ok upgraded=${n:-0} reboot=$(reboot_needed) pm=dnf"
+    exit 0
+fi
+
+echo "SENTINEL_UPDATE status=no_package_manager upgraded=0 reboot=no pm=none"
+exit 3
