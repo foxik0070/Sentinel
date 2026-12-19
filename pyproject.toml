@@ -1,0 +1,32 @@
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+
+[tool.ruff.lint]
+# Pyflakes (F), pycodestyle errors (E) and warnings (W): the rules that find real mistakes, no formatting rules.
+select = ["E", "F", "W"]
+ignore = [
+    "E501",   # line too long
+    "E402",   # module level import not at top: the order of imports matters here (sqlite fix, config first)
+    "E701",   # several statements on one line (old style)
+    "E702",   # several statements separated by a semicolon (old style)
+    "E711",   # comparison to None: sometimes deliberate (SQL-like code)
+    "E712",   # comparison to True/False
+    "E722",   # bare except: the code must never crash on a bad input in these places
+    "E731",   # lambda assignment
+    "E741",   # ambiguous variable name (l, O, I) in short helper code
+    "W291",   # trailing whitespace
+    "W293",   # whitespace in a blank line
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E", "F", "W"]               # tests are looser
+"sentinel/__init__.py" = ["F401"]         # re-exports
+"sentinel/api.py" = ["F401"]              # the plugin API: names re-exported for detectors (api.BaseDetector ...)
+"sentinel/state.py" = ["F401", "F403"]    # the facade: `from .state_issues import *` and the like on purpose
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]

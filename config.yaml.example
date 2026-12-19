@@ -1,0 +1,477 @@
+## Sentinel Commander — example configuration
+## Copy to /etc/sentinel/config.yaml and adjust before first run.
+## Sensitive values (passwords, tokens) must NOT be committed to git.
+
+instance_name: HOME          # Label shown in the UI header
+
+# ── Web UI ────────────────────────────────────────────────────────────────────
+web:
+  host: 0.0.0.0
+  port: 5050
+  username: admin
+  password: CHANGE_ME
+  secret_key: GENERATE_WITH__python3_-c__import_secrets;print(secrets.token_hex(32))__
+  viewer_username: viewer
+  viewer_password: viewer
+
+# ── LDAP (optional) ──────────────────────────────────────────────────────────
+# Login the HW proxy uses on sentinel-hw devices (their web_ui.username/password).
+# Without it the proxy does not log in; the Sentinel account is never sent to a device.
+# hw:
+#   web_user: ""
+#   web_pass: ""
+
+ldap:
+  enabled: false
+  host: 192.168.1.10
+  port: 389
+  use_ssl: false
+  base_dn: dc=example,dc=com
+  search_user_dn: ou=people
+  user_login_attr: uid
+  bind_dn: uid=sentinel,ou=people,dc=example,dc=com
+  bind_password: CHANGE_ME
+  superadmin_users:
+  - admin
+  admin_users: []
+  operator_users: []
+  viewer_users: []
+
+# ── Socket.IO and agent map ──────────────────────────────────────────────────
+# socketio_allowed_origins: []        # empty = only the same origin as the page
+# geoip_db: /var/lib/sentinel/GeoLite2-City.mmdb   # local GeoLite2 for the agent map
+
+# ── Paths ─────────────────────────────────────────────────────────────────────
+log_dir: /var/log/sentinel/logs
+plugin_dir: /opt/Sentinel/sentinel/plugins
+data_dir: /opt/Sentinel/data
+knowledge_base_file: /opt/Sentinel/knowledge_base.txt
+
+# ── Snapshot logs ────────────────────────────────────────────────────────────
+# Logs the collector rewrites completely every time (`: > file` + append) — they carry
+# the current state, not an increment. Such a file is read whole and dispatched even if
+# it has the same size as last time; without this, process() is not called whenever the
+# new content happens to have the same byte count, and the detector's resolve branch never
+# gets to clean up issues that already disappeared from the snapshot. Empty = all logs are
+# incremental. fnmatch patterns on the file name, not the path.
+snapshot_logs: []
+# snapshot_logs:
+# - status.log
+# - sessions.log
+# - inventory-*.log
+
+# ── Log groups ────────────────────────────────────────────────────────────────
+log_groups:
+  System & Infra:
+  - system.log
+  - services.log
+  - storage.log
+  - capacity.log
+  Security & Network:
+  - secure.log
+  - ports.log
+  - audit.log
+  Hardware:
+  - temperature.log
+  - availability.log
+  IoT:
+  - homeassistant.log
+
+# ── AI ────────────────────────────────────────────────────────────────────────
+# Sentinel calls the model through a single interface: OpenAI /v1/chat/completions (chat,
+# analyses) and /v1/embeddings (knowledge base, model nomic-embed-text).
+# Recommended: the AI gateway (sentinel-ai-gateway) — it picks the backend (Ollama, Hailo,
+# external API), fails over to the next one and handles backend quirks.
+ai_gateway:
+  enabled: false
+  url: http://127.0.0.1:5057
+  # api_key: ""               # when the gateway listens on the network
+
+# Without the gateway this OpenAI API is called directly:
+ollama_model: llama3.2
+ollama_url: http://localhost:11434/v1/chat/completions
+ollama_num_ctx: 2048
+# ollama_api_key: ""
+# ollama_extra_body: {chat_template_kwargs: {enable_thinking: false}}
+
+# Separate address for embeddings; empty = base of ollama_url.
+embedding_ollama_url: ""
+
+# ── Worker pool ───────────────────────────────────────────────────────────────
+worker_threads: 2
+
+# ── Detectors ─────────────────────────────────────────────────────────────────
+# Each detector may have an optional params: block with plugin-specific parameters.
+#
+# Examples of HPC plugins (detector_icinga, detector_cluster, detector_who):
+#
+# - plugin: detector_icinga
+#   match_pattern: icinga.log
+#   enabled: true
+#   params:
+#     resolve_threshold: 3       # number of missing scans before resolve
+#     ignored_host_services:     # suppress false positives (service_pattern@host_pattern)
+#       - slurmd.service@login   # slurmd does not support login nodes — do not report as an issue
+#       - service.name@hostname  # general format: case-insensitive substring match
+#
+# - plugin: detector_cluster
+#   match_pattern: cluster-*.log
+#   enabled: true
+#   params:
+#     resolve_threshold: 3
+#     slurmctld_threshold: 2     # number of consecutive DOWN scans → issue (anti-flap)
+#
+detectors:
+- plugin: port_detector
+  match_pattern: ports.log
+  enabled: true
+- plugin: audit_detector
+  match_pattern: audit.log
+  enabled: true
+- plugin: availability_detector
+  match_pattern: availability.log
+  enabled: true
+- plugin: services_detector
+  match_pattern: services.log
+  enabled: true
+- plugin: ha_detector
+  match_pattern: homeassistant.log
+  enabled: true
+- plugin: security_detector
+  match_pattern: secure.log
+  enabled: true
+- plugin: system_detector
+  match_pattern: system.log
+  enabled: true
+- plugin: temperature_detector
+  match_pattern: temperature.log
+  enabled: true
+- plugin: storage_detector
+  match_pattern: storage.log
+  enabled: true
+- plugin: capacity_detector
+  match_pattern: capacity.log
+  enabled: true
+
+# ── Integrations ──────────────────────────────────────────────────────────────
+teams_channels:
+  enabled: false
+
+# Home Assistant is configured per user in the UI (Notifications -> My) via
+# an automation webhook — no token. The homeassistant block is no longer used.
+
+mqtt:
+  enabled: false
+  host: 192.168.1.1
+  port: 1883
+  user: sentinel
+  pass: CHANGE_ME
+  topic_prefix: sentinel
+
+# ── Slack webhook notifications (079) ────────────────────────────────────────
+slack:
+  enabled: false
+  webhook_url: ""           # Slack Incoming Webhook URL from api.slack.com/apps
+  channel: ""               # optional: override channel e.g. "#sentinel-alerts"
+
+# ── Webhook notifications (generic HTTP POST) ─────────────────────────────────
+webhook:
+  enabled: false
+  url: "https://hooks.example.com/sentinel"
+  secret: ""             # optional HMAC-SHA256 signing key; header X-Sentinel-Signature
+
+# ── Prometheus metrics scraping ───────────────────────────────────────────────
+# GET /metrics — Prometheus text format. Auth via ?token=scrape_token or session.
+prometheus:
+  enabled: false
+  scrape_token: ""       # generate: python3 -c "import secrets; print(secrets.token_hex(24))"
+  pushgateway_url: ""    # 148: Prometheus pushgateway URL, e.g. http://localhost:9091
+
+# ── File Integrity Monitoring ─────────────────────────────────────────────────
+fim:
+  enabled: false         # 176: Change monitoring of critical files
+  paths:                 # default: /etc/passwd, /etc/shadow, /etc/sudoers, /etc/ssh/sshd_config
+    - /etc/passwd
+    - /etc/shadow
+    - /etc/sudoers
+    - /etc/ssh/sshd_config
+    - /etc/crontab
+
+# ── Analytics thresholds ──────────────────────────────────────────────────────
+analytics:
+  critical_ttc_hours: 24   # Disk TTC below this → CRITICAL alert
+  warning_ttc_hours: 72    # Disk TTC below this → WARNING alert
+  daily_report_hour: 8     # Hour (0-23) for daily summary report
+
+# ── HomeAssistant sensor thresholds ───────────────────────────────────────────
+ha_thresholds:
+  battery_low_pct: 30       # Battery below this % → WARNING
+  disk_temp_critical_c: 70  # HDD/SSD/NVMe temperature → CRITICAL
+  server_temp_critical_c: 60 # Proxmox/NAS temperature → CRITICAL
+  rpi_temp_warning_c: 60    # RPi board temperature → WARNING
+  voltage_min_v: 220        # Mains voltage below this → CRITICAL
+  current_max_a: 8          # Current draw above this → WARNING
+  print_failure_pct: 60     # Obico 3D print failure confidence → CRITICAL
+
+# ── Auto-tagging rules ────────────────────────────────────────────────────────
+# Automatically assigns a tag to new issues by plugin/host/channel (fnmatch glob)
+auto_tags:
+  - plugin: "fail2ban*"
+    tag: "brute-force"
+  - plugin: "services_detector"
+    tag: "service-fail"
+  - host: "node*"
+    tag: "compute"
+  - channel: "security"
+    tag: "sec"
+
+# ── SSH execution settings ────────────────────────────────────────────────────
+ssh_execution:
+  key_path: "/opt/Sentinel/conf/.id_ed25519"   # Private key for remote actions
+  user: "root"                                  # SSH user for remote commands
+  jump_host: ""                                 # Optional jump/bastion host (ProxyJump): "user@bastion.example.com"
+
+# ── Telemetry alerting rules ─────────────────────────────────────────────────
+# Fixed thresholds for telemetry metrics (complements anomaly detection)
+telemetry_alerts:
+  - metric: "cpu_*"
+    above: 95
+    channel: infra
+  - metric: "disk_*"
+    above: 90
+    channel: infra
+  - metric: "ram_*"
+    above: 95
+    channel: infra
+  - metric: "temperature_*"
+    above: 80
+    channel: agent
+
+# Metrics (fnmatch) excluded from σ anomaly detection. Useful for activity counts
+# that fluctuate with load, not with machine health.
+telemetry_anomaly_ignore:
+  - "ai_sessions"
+
+# Hosts (fnmatch) whose temperature temperature_detector watches. LXC containers
+# and VMs read the hypervisor's sensor — without a limit one hot night on the hypervisor
+# makes an anomaly for every host. Empty list = all hosts.
+temperature_hosts: []
+#  - "hypervisor*"
+#  - "nas01"
+
+# ── InfluxDB export ───────────────────────────────────────────────────────────
+# Optional — every telemetry record is written in InfluxDB line protocol
+influxdb:
+  url: ""          # e.g. http://localhost:8086
+  token: ""        # InfluxDB API token
+  org: "sentinel"
+  bucket: "sentinel"
+
+# ── SLA rules ────────────────────────────────────────────────────────────────
+# Issue active longer than hours → red badge "SLA +Nh", or orange (<=25% left)
+sla_rules:
+  - channel: security
+    hours: 2
+  - channel: root
+    hours: 1
+  - channel: infra
+    hours: 8
+  - channel: agent
+    hours: 24
+
+# ── Agent auto-registration ───────────────────────────────────────────────────
+# Agents with this token register automatically on their first ingest
+# Empty = disabled; the token must differ from regular agent tokens
+auto_register_token: ""   # generate: python3 -c "import secrets; print(secrets.token_hex(16))"
+
+# ── Inbound webhook ───────────────────────────────────────────────────────────
+# Receives alerts from Grafana, Alertmanager, Zabbix, etc.
+# POST /api/inbound/webhook?token=<token>
+inbound_webhook:
+  token: ""   # generate: python3 -c "import secrets; print(secrets.token_hex(24))"
+
+# ── Self-monitoring webhook ───────────────────────────────────────────────────
+# Sentinel sends its own health status to an external URL (monitoring of the monitor)
+self_monitor:
+  webhook_url: ""   # POST target, empty = disabled
+  interval_seconds: 300
+
+# ── Weekly digest report ──────────────────────────────────────────────────────
+weekly_report:
+  day: 0    # 0=Monday … 6=Sunday
+  hour: 8   # Hour (0-23)
+
+# ── Escalation rules ──────────────────────────────────────────────────────────
+# Automatically raises the severity of an issue active longer than N hours (no Teams notification)
+escalation_rules:
+  - after_hours: 4
+    severity: high
+    channels: "security,root"
+  - after_hours: 12
+    severity: critical
+    channels: "*"
+
+# ── Database retention ────────────────────────────────────────────────────────
+db_retention_days: 30   # Telemetry pruned daily at 03:00; problems kept forever
+
+auto_resolve_hours: 4            # Auto-resolve active issues from ONLINE agents not updated in N hours
+auto_resolve_missing_count: 3    # Auto-resolve after N consecutive missed agent reports
+auto_remediation_enabled: true   # Automatically propose fix actions for detected issues
+auto_remediation_scope: critical # critical = only critical and security incidents, all = every actionable issue
+auto_remediation_repeat_hours: 24  # no new proposal for the same issue within this time
+
+# A loaded detector whose input logs have not changed for this many hours is
+# reported as blind (SENTINEL|stale_input). Per detector: stale_hours (0 = skip,
+# e.g. for sources that only write on an event).
+input_stale_hours: 24
+
+# The agent is the primary source: findings of these collector detectors are
+# not created for a host whose agent reported within agent_primary_minutes
+# (the agent reports the same thing). If the agent goes silent, they come back.
+agent_primary_detectors: [audit_detector, capacity_detector, services_detector, temperature_detector, port_detector]
+agent_primary_minutes: 30
+
+# Per-channel issue expiry (025): auto-resolve active issues after N days even without agent
+# issue_expiry_days:
+#   infra: 30
+#   agent: 14
+#   security: 90    # keep security issues longer
+
+# Telemetry aggregation (066): compress raw telemetry older than N hours into hourly averages
+# telemetry_aggregate_after_hours: 24  # 0 = disabled
+
+# Services that fail harmlessly on every Ubuntu LXC — suppress alerts and auto-remediation
+ignored_failed_services:
+  - motd-news.service
+  - apt-news.service
+
+# ── Security ──────────────────────────────────────────────────────────────────
+security:
+  login_max_attempts: 5
+  login_ban_time: 300
+  rate_limit_chat: 60
+  rate_limit_upload: 10
+  whitelist:
+  - 127.0.0.1
+
+# ── AI Prompts ────────────────────────────────────────────────────────────────
+prompts:
+  default: 'You are a concise log monitoring assistant.
+
+    Analyze the entire current content of the monitoring log. Determine only actual
+    problems, not normal states.
+
+    For each detected problem, include what it is, where it is, affected systems,
+    and severity.
+
+    Only one issue per message. Max 8 sentences. Use HTML output. Do not introduce
+    yourself. No questions.
+
+    Log: {line}
+
+    '
+  # This example prompt is in Czech and asks for Czech output.
+  security: 'Jsi expert na kybernetickou bezpečnost. Analyzuj následující záznam z
+    logu.
+
+    Identifikuj pokusy o Brute-force, zneužití sudo nebo neoprávněné přístupy.
+
+    Výstup v ČEŠTINĚ, formát HTML. ZAMĚŘ SE NA IP a USERNAME.
+
+    Log: {line}
+
+    '
+  remediation: 'SysAdmin. Node: {node} Error: {raw_line} Output ONLY JSON: {"description":"one sentence fix","command":"exact bash command or N/A"}'
+
+# 408: DNS monitoring — hourly check of resolvability and record changes
+# dns_checks:
+#   - domain: example.com
+#     types: [A, MX]
+
+# 327: Active SNMP polling — querying OID values → telemetry
+# (complement to the passive snmp_trap; requires `apt install snmp`)
+# Values go through anomaly detection and telemetry_alerts like other metrics.
+# snmp_poll:
+#   enabled: true
+#   interval: 300              # seconds between cycles (min 30)
+#   targets:
+#     - host: 192.168.2.1
+#       name: gateway          # metric prefix → gateway.load1 (default = host)
+#       community: public      # v1/v2c; "{SECRET:SNMP_COMMUNITY}" also works
+#       version: "2c"          # 1 | 2c | 3
+#       category: SNMP         # telemetry category
+#       oids:
+#         - { oid: 1.3.6.1.4.1.2021.10.1.3.1, metric: load1 }
+#         - { oid: 1.3.6.1.2.1.1.3.0,         metric: uptime_ticks }
+#         # delta: true → stores the increment/s instead of the raw counter
+#         - { oid: 1.3.6.1.2.1.2.2.1.10.1, metric: if1_in_bytes, delta: true }
+#     # SNMPv3 (more secure than a community string):
+#     # - host: 192.168.2.50
+#     #   version: "3"
+#     #   secname: monitor
+#     #   auth_protocol: SHA
+#     #   auth_pass: "{SECRET:SNMP_AUTH_PASS}"
+#     #   priv_protocol: AES
+#     #   priv_pass: "{SECRET:SNMP_PRIV_PASS}"
+#     #   oids: [{ oid: 1.3.6.1.2.1.1.3.0, metric: uptime_ticks }]
+
+# Retention of resolved/ignored problems in days (independent of db_retention_days,
+# which controls RAW telemetry). Default 30.
+# problem_retention_days: 30
+
+# ── Grouping issues by cluster ──────────────────────────────────────────────
+# Rules for deriving the cluster name from the hostname in issue modals.
+# In the modals issues are grouped into a two-level tree CLUSTER → DETECTOR.
+#
+# Priority of determining the cluster for each issue:
+#   1. The "cluster" field in the issue payload (sent by the detector/agent) — highest.
+#   2. [CLUSTERNAME] prefix at the start of last_line — regex ^\[([A-Z0-9_]+)\].
+#   3. host_cluster_rules — substring match in the hostname (lowercase).
+#   4. default_cluster — catch-all value (default: INFRA).
+#
+# host_cluster_rules: pattern is a substring, the first match wins. Order matters!
+# More specific patterns must be above more general ones.
+#
+# host_cluster_rules:
+#   - pattern: login.cluster1    # exact substring in the hostname (case-insensitive)
+#     cluster: CLUSTER1
+#   - pattern: storage           # storage.mycluster.local → STORAGE
+#     cluster: STORAGE
+#   - pattern: .compute.         # *.compute.domain → COMPUTE
+#     cluster: COMPUTE
+#   - pattern: mgmt              # mgmt1.infra.local → MANAGEMENT
+#     cluster: MANAGEMENT
+# default_cluster: INFRA         # fallback when no rule matches
+
+# Autonomous reactions. Without enabled: true nothing runs autonomously and the
+# "Autonomie" menu is not shown. Every intervention goes to notifications in the
+# "Autonomie" category (My notifications).
+autonomy:
+  enabled: false
+  updates:
+    # Security update reports -> update of all packages,
+    # no restart. The host must have /usr/local/sbin/sentinel-update
+    # (deploy/sentinel-update) and sudoers only for it:
+    #   sentinel ALL=(root) NOPASSWD: /usr/local/sbin/sentinel-update
+    enabled: false
+    exclude_hosts: []        # patterns, e.g. ["db-*"]
+    cooldown_hours: 6
+    max_hosts_per_run: 10
+    batch_delay_s: 120
+
+# Single sign-on to Sentinel Alert: "Open Alert" in the user menu signs a one-time ticket and sends the browser to Alert.
+# Needs alert_url (above, as the browser reaches Alert) and the same secret in sentinel-alert.conf [sso] secret.
+# admin and superadmin become admin in Alert, everybody else a viewer. Off by default; a secret under 32 characters keeps it off.
+# sso:
+#   enabled: true
+#   secret: "<random string of 32+ characters, the same as in Alert>"
+#   ttl_seconds: 60           # life of a ticket (10-300)
+
+# Aegis: blocking on the router through sentinel-alert (its [mikrotik] integration).
+# service_token must equal [mikrotik] service_token in sentinel-alert.conf.
+# Switches (on/off, HA offers, blacklist auto-block, duration) are in the Aegis window.
+# aegis_blocking:
+#   alert_url: "http://127.0.0.1:5056"
+#   service_token: "<long random string>"
+#   never_block: []          # networks that must never be blocked (CIDR)
+#   ha_key: "<long random string>"   # Home Assistant actions send it in header X-HA-Key
